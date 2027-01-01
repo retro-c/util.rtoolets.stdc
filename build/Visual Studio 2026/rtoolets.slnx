@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="rtoolets/rtoolets.vcxproj" Id="8b607b36-e03e-4133-93da-6650a2d12d95" />
+</Solution>
