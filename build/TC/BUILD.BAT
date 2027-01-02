@@ -1,0 +1,95 @@
+@ECHO OFF
+
+IF NOT EXIST %1TCC.EXE GOTO :NO_TCC
+IF NOT EXIST %1TLINK.EXE GOTO :NO_TLINK
+
+IF EXIST DEBUG\NUL GOTO :SKIP1
+MKDIR DEBUG
+:SKIP1
+
+IF EXIST RELEASE\NUL GOTO :SKIP2
+MKDIR RELEASE
+:SKIP2
+
+IF NOT EXIST DEBUG\*.OBJ GOTO :SKIP3
+DEL DEBUG\*.OBJ
+:SKIP3
+
+IF NOT EXIST DEBUG\*.EXE GOTO :SKIP4
+DEL DEBUG\*.EXE
+:SKIP4
+
+IF NOT EXIST RELEASE\*.OBJ GOTO :SKIP5
+DEL RELEASE\*.OBJ
+:SKIP5
+
+IF NOT EXIST RELEASE\*.EXE GOTO :SKIP6
+DEL RELEASE\*.EXE
+:SKIP6
+
+ECHO.
+
+%1TCC.EXE -c -w-par -mh -N -v -I%1INCLUDE;..\..\src -nDEBUG ..\..\src\util.c
+%1TCC.EXE -c -w-par -mh -N -v -I%1INCLUDE;..\..\src -nDEBUG ..\..\src\crc.c
+%1TCC.EXE -c -w-par -mh -N -v -I%1INCLUDE;..\..\src -nDEBUG ..\..\src\hex.c
+%1TCC.EXE -c -w-par -mh -N -v -I%1INCLUDE;..\..\src -nDEBUG ..\..\src\main.c
+
+ECHO.
+
+%1TCC.EXE -c -w-par -mh -a -d -k- -O -DNDEBUG -I%1INCLUDE;..\..\src -nRELEASE ..\..\src\util.c
+%1TCC.EXE -c -w-par -mh -a -d -k- -O -DNDEBUG -I%1INCLUDE;..\..\src -nRELEASE ..\..\src\crc.c
+%1TCC.EXE -c -w-par -mh -a -d -k- -O -DNDEBUG -I%1INCLUDE;..\..\src -nRELEASE ..\..\src\hex.c
+%1TCC.EXE -c -w-par -mh -a -d -k- -O -DNDEBUG -I%1INCLUDE;..\..\src -nRELEASE ..\..\src\main.c
+
+ECHO.
+
+CD DEBUG
+
+IF EXIST %1LIB\C0H.OBJ GOTO :STARTUP_IN_LIB
+
+%1TLINK.EXE /x %1C0H UTIL.OBJ CRC.OBJ HEX.OBJ MAIN.OBJ, RTOOLETS.EXE, ,%1LIB\EMU %1LIB\MATHH %1LIB\CH
+
+ECHO.
+
+CD ..\RELEASE
+
+%1TLINK.EXE /x %1C0H UTIL.OBJ CRC.OBJ HEX.OBJ MAIN.OBJ, RTOOLETS.EXE, ,%1LIB\EMU %1LIB\MATHH %1LIB\CH
+
+CD ..
+
+GOTO :EXIT
+
+:STARTUP_IN_LIB
+
+%1TLINK.EXE /x %1LIB\C0H UTIL.OBJ CRC.OBJ HEX.OBJ MAIN.OBJ, RTOOLETS.EXE, ,%1LIB\EMU %1LIB\MATHH %1LIB\CH
+
+ECHO.
+
+CD ..\RELEASE
+
+%1TLINK.EXE /x %1LIB\C0H UTIL.OBJ CRC.OBJ HEX.OBJ MAIN.OBJ, RTOOLETS.EXE, ,%1LIB\EMU %1LIB\MATHH %1LIB\CH
+
+CD ..
+
+GOTO :EXIT
+
+:NO_TCC
+
+ECHO ERROR: TCC.EXE not found.
+
+IF EXIST %1TLINK.EXE GOTO :ERROR
+
+:NO_TLINK
+
+ECHO ERROR: TLINK.EXE not found.
+
+:ERROR
+
+ECHO.
+ECHO Call BUILD.BAT with the path where TCC.EXE and TLINK.EXE reside (including a
+ECHO trailing path separator) as the first and only argument.
+GOTO :EXIT
+
+:EXIT
+
+ECHO.
