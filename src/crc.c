@@ -44,8 +44,6 @@
 #define _CRT_SECURE_NO_WARNINGS  /* be careful  */
 
 #include <assert.h>
-#include <ctype.h>
-#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,9 +61,9 @@
 
 #define RTOOLETS_CRC_ALGO_DEFAULT         "CRC-32"
 
-#define RTOOLETS_CRC_FLAG_REVERSE_INPUT   0x1  /* reverse input bytes */
-#define RTOOLETS_CRC_FLAG_REVERSE_OUTPUT  0x2  /* reverse crc output */
-#define RTOOLETS_CRC_FLAG_REVERSE         0x3  /* reverse input bytes and crc output */
+#define RTOOLETS_CRC_FLAG_REFLECT_INPUT   0x1  /* reverse input bytes */
+#define RTOOLETS_CRC_FLAG_REFLECT_OUTPUT  0x2  /* reverse crc output */
+#define RTOOLETS_CRC_FLAG_REFLECT         0x3  /* reverse input bytes and crc output */
 
 #define RTOOLETS_CRC_BUF_SIZE             0x4000  /* 16 KB buffer */
 
@@ -99,6 +97,7 @@ typedef struct RTOOLETS_CRC_ALGO {
 	const RTOOLETS_CRC_PARAMS *pParams;
 	RTOOLETS_CRC_UINT tCRC[256];
 	RTOOLETS_CRC_UINT crc;
+	RTOOLETS_CRC_UINT mask;
 } RTOOLETS_CRC_ALGO;
 
 
@@ -122,20 +121,20 @@ static void RTOOLETS_CRC_Usage(void);
 
 static const RTOOLETS_CRC_PARAMS ltParams[] = {
 #if defined (RTOOLETS_UINT64_AVAIL)
-	{ "CRC-64-XZ", 64, RTOOLETS_CRC_FLAG_REVERSE, 0x42F0E1EBA9EA3693, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
-	{ "CRC-64-ISO", 64, RTOOLETS_CRC_FLAG_REVERSE, 0x000000000000001B, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
+	{ "CRC-64-XZ", 64, RTOOLETS_CRC_FLAG_REFLECT, 0x42F0E1EBA9EA3693, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
+	{ "CRC-64-ISO", 64, RTOOLETS_CRC_FLAG_REFLECT, 0x000000000000001B, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
 	{ "CRC-64-ECMA", 64, 0, 0x42F0E1EBA9EA3693, 0x0000000000000000, 0x0000000000000000 },
 #endif
-	{ "CRC-32-CDROM", 32, RTOOLETS_CRC_FLAG_REVERSE, 0x8001801B, 0x00000000, 0x00000000 },
+	{ "CRC-32-CDROM", 32, RTOOLETS_CRC_FLAG_REFLECT, 0x8001801B, 0x00000000, 0x00000000 },
 	{ "CRC-32-BZIP2", 32, 0, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF },
-	{ "CRC-32", 32, RTOOLETS_CRC_FLAG_REVERSE, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF },
+	{ "CRC-32", 32, RTOOLETS_CRC_FLAG_REFLECT, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF },
 	{ "CRC-16-XMODEM", 16, 0, 0x1021, 0x0000, 0x0000 },
-	{ "CRC-16-USB", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x8005, 0xFFFF, 0xFFFF },
+	{ "CRC-16-USB", 16, RTOOLETS_CRC_FLAG_REFLECT, 0x8005, 0xFFFF, 0xFFFF },
 	{ "CRC-16-UMTS", 16, 0, 0x8005, 0x0000, 0x0000 },
-	{ "CRC-16-KERMIT", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x1021, 0x0000, 0x0000 },
-	{ "CRC-16-IBM-SDLC", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x1021, 0xFFFF, 0xFFFF },
+	{ "CRC-16-KERMIT", 16, RTOOLETS_CRC_FLAG_REFLECT, 0x1021, 0x0000, 0x0000 },
+	{ "CRC-16-IBM-SDLC", 16, RTOOLETS_CRC_FLAG_REFLECT, 0x1021, 0xFFFF, 0xFFFF },
 	{ "CRC-16-IBM-3740", 16, 0, 0x1021, 0xFFFF, 0x0000 },
-	{ "CRC-16", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x8005, 0x0000, 0x0000 }
+	{ "CRC-16", 16, RTOOLETS_CRC_FLAG_REFLECT, 0x8005, 0x0000, 0x0000 }
 };
 
 
@@ -226,6 +225,90 @@ static void L_PrintValue(unsigned int len, RTOOLETS_CRC_UINT value)
 }
 
 
+static int L_DecodeLen(unsigned int *pLen, const char *sStr)
+{
+	unsigned int len;
+	unsigned int lenMax;
+	
+	assert(pLen != NULL);
+	assert(sStr != NULL);
+	
+	if (*sStr != '\0')
+	{
+		lenMax = sizeof (RTOOLETS_CRC_UINT) * 8;
+		len = 0;
+		
+		while (len <= lenMax)
+		{
+			if (*sStr == '\0')
+			{
+				if (len > 0)
+				{
+					*pLen = len;
+					return 1;
+				}
+			}
+			
+			if ((*sStr >= '0') && (*sStr <= '9'))
+			{
+				len = (len * 10) + (*sStr++ - '0');
+			}
+			else
+			{
+				len = lenMax + 1;  /* exit the loop and fail */
+				
+			}
+		}
+	}
+	
+	RTOOLETS_Error("Invalid length in argument");
+	
+	return 0;
+}
+
+
+static int L_DecodeHex(RTOOLETS_CRC_UINT *pValue, const char *sStr)
+{
+	RTOOLETS_CRC_UINT value;
+	size_t countMax;
+	unsigned char digit;
+	
+	assert(pValue != NULL);
+	assert(sStr != NULL);
+	
+	if (*sStr != '\0')
+	{
+		countMax = sizeof (RTOOLETS_CRC_UINT) * 2;
+		value = 0;
+		
+		do
+		{
+			digit = RTOOLETS_HexDecode(*sStr++);
+			
+			if (digit > 0xF)
+			{
+				countMax = 1;  /* exit the loop and fail */
+			}
+			else
+			{
+				value = (value << 4) | digit;
+				
+				if (*sStr == '\0')
+				{
+					*pValue = value;
+					return 1;
+				}
+			}
+		}
+		while (--countMax);
+	}
+	
+	RTOOLETS_Error("Invalid hexadecimal value in argument");
+	
+	return 0;
+}
+
+
 static RTOOLETS_CRC_UINT L_ReverseValue(unsigned int len, RTOOLETS_CRC_UINT value)
 {
 	RTOOLETS_CRC_UINT result, mask;
@@ -268,14 +351,31 @@ static RTOOLETS_CRC_ALGO* L_CreateAlgo(const RTOOLETS_CRC_PARAMS *pParams)
 		return NULL;
 	}
 	
+	mask = (RTOOLETS_CRC_UINT)1 << (pParams->len - 1);
+	
 	pAlgo->pNext = NULL;
 	pAlgo->pParams = pParams;
 	pAlgo->tCRC[0] = 0;
+	pAlgo->mask = (mask << 1) - 1;
 	
-	if (pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_INPUT)
+	if (pParams->poly > pAlgo->mask)
 	{
-		pAlgo->crc = L_ReverseValue(pParams->len, pParams->initValue);
-		poly = L_ReverseValue(pParams->len, pParams->poly);
+		RTOOLETS_Warning("Polynom exceeds CRC length (truncated)");
+	}
+	
+	if (pParams->initValue > pAlgo->mask)
+	{
+		RTOOLETS_Warning("Initial value exceeds CRC length (truncated)");
+	}
+	
+	if (pParams->invertMask > pAlgo->mask)
+	{
+		RTOOLETS_Warning("Invert mask exceeds CRC length (truncated)");
+	}
+	
+	if (pParams->flags & RTOOLETS_CRC_FLAG_REFLECT_INPUT)
+	{
+		poly = L_ReverseValue(pParams->len, pParams->poly & pAlgo->mask);
 		
 		for (i = 1; i < 256; i++)
 		{
@@ -301,8 +401,7 @@ static RTOOLETS_CRC_ALGO* L_CreateAlgo(const RTOOLETS_CRC_PARAMS *pParams)
 	}
 	else
 	{
-		pAlgo->crc = pParams->initValue;
-		mask = (RTOOLETS_CRC_UINT)1 << (pParams->len - 1);
+		poly = pParams->poly & pAlgo->mask;
 		
 		for (i = 1; i < 256; i++)
 		{
@@ -313,7 +412,7 @@ static RTOOLETS_CRC_ALGO* L_CreateAlgo(const RTOOLETS_CRC_PARAMS *pParams)
 			{
 				if ((crc ^ data) & mask)
 				{
-					crc = (crc << 1) ^ pParams->poly;
+					crc = (crc << 1) ^ poly;
 				}
 				else
 				{
@@ -323,7 +422,7 @@ static RTOOLETS_CRC_ALGO* L_CreateAlgo(const RTOOLETS_CRC_PARAMS *pParams)
 				data <<= 1;
 			}
 			
-			pAlgo->tCRC[i] = crc & ((mask << 1) - 1);
+			pAlgo->tCRC[i] = crc & pAlgo->mask;
 		}
 	}
 	
@@ -348,7 +447,6 @@ static void L_ClearAlgoList(RTOOLETS_CRC_ALGO *pList)
 static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBuf)
 {
 	RTOOLETS_CRC_ALGO *pAlgo;
-	RTOOLETS_CRC_UINT mask;
 	FILE *pFile;
 	size_t index;
 	size_t count;
@@ -370,13 +468,13 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 	
 	for (pAlgo = pList; pAlgo != NULL; pAlgo = pAlgo->pNext)
 	{
-		if (pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_INPUT)
+		if (pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REFLECT_INPUT)
 		{
-			pAlgo->crc = L_ReverseValue(pAlgo->pParams->len, pAlgo->pParams->initValue);
+			pAlgo->crc = L_ReverseValue(pAlgo->pParams->len, pAlgo->pParams->initValue & pAlgo->mask);
 		}
 		else
 		{
-			pAlgo->crc = pAlgo->pParams->initValue;
+			pAlgo->crc = pAlgo->pParams->initValue & pAlgo->mask;
 		}
 	}
 	
@@ -397,7 +495,7 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 		
 		for (pAlgo = pList; pAlgo != NULL; pAlgo = pAlgo->pNext)
 		{
-			if (pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_INPUT)
+			if (pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REFLECT_INPUT)
 			{
 				for (index = 0; index < count; ++index)
 				{
@@ -406,11 +504,9 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 			}
 			else
 			{
-				mask = (((RTOOLETS_CRC_UINT)1 << (pAlgo->pParams->len - 1)) << 1) - 1;
-				
 				for (index = 0; index < count; ++index)
 				{
-					pAlgo->crc = ((pAlgo->crc << 8) & mask) ^ pAlgo->tCRC[(int)((pAlgo->crc >> (pAlgo->pParams->len - 8)) ^ pBuf[index])];
+					pAlgo->crc = ((pAlgo->crc << 8) & pAlgo->mask) ^ pAlgo->tCRC[(int)((pAlgo->crc >> (pAlgo->pParams->len - 8)) ^ pBuf[index])];
 				}
 			}
 		}
@@ -429,11 +525,11 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 	
 	for (pAlgo = pList; pAlgo != NULL; pAlgo = pAlgo->pNext)
 	{
-		pAlgo->crc ^= pAlgo->pParams->invertMask;
+		pAlgo->crc ^= pAlgo->pParams->invertMask & pAlgo->mask;
 		
 		/* initialize variables: */
 		
-		if (((pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_INPUT) ? 1 : 0) != ((pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_OUTPUT) ? 1 : 0))
+		if (((pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REFLECT_INPUT) ? 1 : 0) != ((pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REFLECT_OUTPUT) ? 1 : 0))
 		{
 			pAlgo->crc = L_ReverseValue(pAlgo->pParams->len, pAlgo->crc);
 		}
@@ -457,6 +553,7 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 {
 	size_t tIndex[RTOOLETS_TAB_COUNT(ltParams)];
+	RTOOLETS_CRC_PARAMS params;
 	const char *sArg;
 	unsigned char *pBuf;
 	RTOOLETS_CRC_ALGO *pList;
@@ -465,6 +562,7 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 	size_t count;
 	unsigned int argIndex;
 	int fInfo;
+	int fCustom;
 	int fNoOpt;
 	int fResult;
 	
@@ -472,8 +570,16 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 	
 	count = 0;
 	fInfo = 0;
+	fCustom = 0;
 	fNoOpt = 0;
 	argIndex = 0;
+	
+	params.sName = "CUSTOM";
+	params.len = 0;
+	params.flags = 0;
+	params.poly = 0;
+	params.initValue = 0;
+	params.invertMask = 0;
 	
 	/* parse options: */
 	
@@ -505,6 +611,81 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 					}
 				}
 			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "CUSTOM", 1))
+			{
+				if (++argIndex >= argCount)
+				{
+					RTOOLETS_ArgError(&lDef);
+					return 0;
+				}
+				
+				if (!L_DecodeLen(&params.len, tsArg[argIndex]))
+				{
+					return 0;
+				}
+				
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "POLY", 1))
+			{
+				if (++argIndex >= argCount)
+				{
+					RTOOLETS_ArgError(&lDef);
+					return 0;
+				}
+				
+				if (!L_DecodeHex(&params.poly, tsArg[argIndex]))
+				{
+					return 0;
+				}
+				
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "INIT", 1))
+			{
+				if (++argIndex >= argCount)
+				{
+					RTOOLETS_ArgError(&lDef);
+					return 0;
+				}
+				
+				if (!L_DecodeHex(&params.initValue, tsArg[argIndex]))
+				{
+					return 0;
+				}
+				
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "MASK", 1))
+			{
+				if (++argIndex >= argCount)
+				{
+					RTOOLETS_ArgError(&lDef);
+					return 0;
+				}
+				
+				if (!L_DecodeHex(&params.invertMask, tsArg[argIndex]))
+				{
+					return 0;
+				}
+				
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "REFIN", 1))
+			{
+				params.flags |= RTOOLETS_CRC_FLAG_REFLECT_INPUT;
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "REFOUT", 1))
+			{
+				params.flags |= RTOOLETS_CRC_FLAG_REFLECT_OUTPUT;
+				fCustom = 1;
+			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "REFLECT", 1))
+			{
+				params.flags |= RTOOLETS_CRC_FLAG_REFLECT;
+				fCustom = 1;
+			}
 			else if (RTOOLETS_IsStrEqual(&sArg[1], "INFO", 1))
 			{
 				fInfo = 1;
@@ -531,6 +712,13 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 		}
 	}
 	
+	/* validate custom CRC algorithm arguments: */
+	
+	if (fCustom && !params.len)
+	{
+		RTOOLETS_Warning("Custom CRC algorithm option(s) ignored due to missing -CUSTOM option");
+	}
+	
 	/* show built-in CRC capabilities if requested: */
 	
 	if (fInfo)
@@ -551,19 +739,19 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 			printf(", invertMask=");
 			L_PrintValue(ltParams[index].len, ltParams[index].invertMask);
 			
-			switch (ltParams[index].flags & RTOOLETS_CRC_FLAG_REVERSE)
+			switch (ltParams[index].flags & RTOOLETS_CRC_FLAG_REFLECT)
 			{
-			case RTOOLETS_CRC_FLAG_REVERSE_INPUT:
+			case RTOOLETS_CRC_FLAG_REFLECT_INPUT:
 				
 				printf(", reverse input");
 				break;
 				
-			case RTOOLETS_CRC_FLAG_REVERSE_OUTPUT:
+			case RTOOLETS_CRC_FLAG_REFLECT_OUTPUT:
 				
 				printf(", reverse output");
 				break;
 				
-			case RTOOLETS_CRC_FLAG_REVERSE:
+			case RTOOLETS_CRC_FLAG_REFLECT:
 				
 				printf(", reverse input and output");
 				break;
@@ -582,72 +770,76 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 	
 	if (argIndex < argCount)
 	{
-		/* prepare algorithms: */
-		
 		pList = NULL;
 		
-		if (count > 0)
+		/* create custom algorithm if specified: */
+		
+		if (params.len)
 		{
-			/* build algorithm list from tIndex[]: */
+			pList = L_CreateAlgo(&params);
 			
-			do
+			if (pList == NULL)
 			{
-				pAlgo = L_CreateAlgo(&ltParams[tIndex[--count]]);
-				
-				if (pAlgo != NULL)
-				{
-					pAlgo->pNext = pList;
-					pList = pAlgo;
-				}
-				else
-				{
-					L_ClearAlgoList(pList);
-					pList = NULL;
-					count = 0;
-				}
+				L_ClearAlgoList(pList);
+				return 0;
 			}
-			while (count > 0);
 		}
-		else
+		
+		/* create built-in algorithms from tIndex[]: */
+		
+		while (count > 0)
+		{
+			pAlgo = L_CreateAlgo(&ltParams[tIndex[--count]]);
+			
+			if (pAlgo == NULL)
+			{
+				L_ClearAlgoList(pList);
+				return 0;
+			}
+			
+			pAlgo->pNext = pList;
+			pList = pAlgo;
+		}
+		
+		if (pList == NULL)
 		{
 			/* default algorithm: */
 			
 			index = L_LookupParams(RTOOLETS_CRC_ALGO_DEFAULT);
 			
-			if (index < RTOOLETS_TAB_COUNT(ltParams))
-			{
-				pList = L_CreateAlgo(&ltParams[index]);
-			}
-			else
+			if (index >= RTOOLETS_TAB_COUNT(ltParams))
 			{
 				RTOOLETS_Error("Default CRC algorithm not found");
 			}
+			
+			pList = L_CreateAlgo(&ltParams[index]);
+			
+			if (pList == NULL)
+			{
+				L_ClearAlgoList(pList);
+				return 0;
+			}
 		}
 		
-		if (pList != NULL)
+		pBuf = RTOOLETS_MemAlloc(RTOOLETS_CRC_BUF_SIZE);
+		
+		if (pBuf != NULL)
 		{
-			/* allocate buffer: */
+			/* process input files (continue on error but return 0): */
 			
-			pBuf = RTOOLETS_MemAlloc(RTOOLETS_CRC_BUF_SIZE);
-			
-			if (pBuf != NULL)
+			do
 			{
-				/* process input files (continue on error but return 0): */
-				
-				do
+				if (!L_Run(pList, tsArg[argIndex], pBuf))
 				{
-					if (!L_Run(pList, tsArg[argIndex], pBuf))
-					{
-						fResult = 0;
-					}
+					fResult = 0;
 				}
-				while (++argIndex < argCount);
-				
-				RTOOLETS_MemFree(pBuf);
 			}
+			while (++argIndex < argCount);
 			
-			L_ClearAlgoList(pList);
+			RTOOLETS_MemFree(pBuf);
 		}
+		
+		L_ClearAlgoList(pList);
 	}
 	else if (!fInfo)
 	{
@@ -666,13 +858,13 @@ static void RTOOLETS_CRC_Usage(void)
 	printf("\nOptions:\n\n");
 	printf("  %c<algorithm>   Select built-in CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cALL           Select all built-in CRC algorithms\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cCRC <len>     Select custom CRC algorithm of length <len> (dec value)\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cCUSTOM <len>  Select custom CRC algorithm of length <len> (dec value)\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cPOLY <value>  Set polynom of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cINIT <value>  Set initial value of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cMASK <value>  Set invert mask of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cREFIN         Reflect (reverse) input bytes of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cREFOUT        Reflect (reverse) CRC output of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cREFLECT       Apply both, %cREFIN and %cREFOUT (reflected CRC)\n", RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX);
+	printf("  %cREFLECT       Apply %cREFIN and %cREFOUT (reflected custom CRC algorithm)\n", RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX);
 	printf("  %cTRBV-64       Additionally output CRC in Retro-Frame TRBV-64 mode\n", RTOOLETS_OPTION_PREFIX);
 	printf("  %cINFO          Output built-in CRC capabilities\n", RTOOLETS_OPTION_PREFIX);
 	printf("\nArguments:\n\n");
