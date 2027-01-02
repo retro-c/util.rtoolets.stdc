@@ -122,12 +122,19 @@ static void RTOOLETS_CRC_Usage(void);
 
 static const RTOOLETS_CRC_PARAMS ltParams[] = {
 #if defined (RTOOLETS_UINT64_AVAIL)
-	{ "CRC-64-ECMA", 64, 0, 0xA9EA369342F0E1EB, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
+	{ "CRC-64-XZ", 64, RTOOLETS_CRC_FLAG_REVERSE, 0x42F0E1EBA9EA3693, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
+	{ "CRC-64-ISO", 64, RTOOLETS_CRC_FLAG_REVERSE, 0x000000000000001B, 0xFFFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF },
+	{ "CRC-64-ECMA", 64, 0, 0x42F0E1EBA9EA3693, 0x0000000000000000, 0x0000000000000000 },
 #endif
+	{ "CRC-32-CDROM", 32, RTOOLETS_CRC_FLAG_REVERSE, 0x8001801B, 0x00000000, 0x00000000 },
+	{ "CRC-32-BZIP2", 32, 0, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF },
 	{ "CRC-32", 32, RTOOLETS_CRC_FLAG_REVERSE, 0x04C11DB7, 0xFFFFFFFF, 0xFFFFFFFF },
-	{ "CRC-16-KERMIT", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x1021, 0x0000, 0x0000 },
 	{ "CRC-16-XMODEM", 16, 0, 0x1021, 0x0000, 0x0000 },
-	{ "CRC-16-CCITT", 16, 0, 0x1021, 0xFFFF, 0x0000 },
+	{ "CRC-16-USB", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x8005, 0xFFFF, 0xFFFF },
+	{ "CRC-16-UMTS", 16, 0, 0x8005, 0x0000, 0x0000 },
+	{ "CRC-16-KERMIT", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x1021, 0x0000, 0x0000 },
+	{ "CRC-16-IBM-SDLC", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x1021, 0xFFFF, 0xFFFF },
+	{ "CRC-16-IBM-3740", 16, 0, 0x1021, 0xFFFF, 0x0000 },
 	{ "CRC-16", 16, RTOOLETS_CRC_FLAG_REVERSE, 0x8005, 0x0000, 0x0000 }
 };
 
@@ -316,7 +323,7 @@ static RTOOLETS_CRC_ALGO* L_CreateAlgo(const RTOOLETS_CRC_PARAMS *pParams)
 				data <<= 1;
 			}
 			
-			pAlgo->tCRC[i] = crc;
+			pAlgo->tCRC[i] = crc & ((mask << 1) - 1);
 		}
 	}
 	
@@ -341,6 +348,7 @@ static void L_ClearAlgoList(RTOOLETS_CRC_ALGO *pList)
 static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBuf)
 {
 	RTOOLETS_CRC_ALGO *pAlgo;
+	RTOOLETS_CRC_UINT mask;
 	FILE *pFile;
 	size_t index;
 	size_t count;
@@ -356,6 +364,20 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 	{
 		L_FileError("Cannot open", sPath);
 		return 0;
+	}
+	
+	/* reset CRC values: */
+	
+	for (pAlgo = pList; pAlgo != NULL; pAlgo = pAlgo->pNext)
+	{
+		if (pAlgo->pParams->flags & RTOOLETS_CRC_FLAG_REVERSE_INPUT)
+		{
+			pAlgo->crc = L_ReverseValue(pAlgo->pParams->len, pAlgo->pParams->initValue);
+		}
+		else
+		{
+			pAlgo->crc = pAlgo->pParams->initValue;
+		}
 	}
 	
 	/* process input file: */
@@ -384,9 +406,11 @@ static int L_Run(RTOOLETS_CRC_ALGO *pList, const char *sPath, unsigned char *pBu
 			}
 			else
 			{
+				mask = (((RTOOLETS_CRC_UINT)1 << (pAlgo->pParams->len - 1)) << 1) - 1;
+				
 				for (index = 0; index < count; ++index)
 				{
-					pAlgo->crc = (pAlgo->crc << 8) ^ pAlgo->tCRC[(int)((pAlgo->crc >> 24) ^ pBuf[index])];
+					pAlgo->crc = ((pAlgo->crc << 8) & mask) ^ pAlgo->tCRC[(int)((pAlgo->crc >> (pAlgo->pParams->len - 8)) ^ pBuf[index])];
 				}
 			}
 		}
@@ -467,12 +491,28 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 			{
 				fNoOpt = 1;
 			}
+			else if (RTOOLETS_IsStrEqual(&sArg[1], "ALL", 1))
+			{
+				/* register all (remaining) built-in CRC algorithms: */
+				
+				index = RTOOLETS_TAB_COUNT(ltParams);
+				
+				while (index > 0)
+				{
+					if (!L_IsRegisteredIndex(tIndex, count, --index))
+					{
+						tIndex[count++] = index;  /* register index */
+					}
+				}
+			}
 			else if (RTOOLETS_IsStrEqual(&sArg[1], "INFO", 1))
 			{
 				fInfo = 1;
 			}
 			else
 			{
+				/* register specified built-in CRC algorithm: */
+				
 				index = L_LookupParams(&sArg[1]);
 			
 				if (index >= RTOOLETS_TAB_COUNT(ltParams))
@@ -611,7 +651,7 @@ static int RTOOLETS_CRC_Main(char *tsArg[], unsigned int argCount)
 	}
 	else if (!fInfo)
 	{
-		RTOOLETS_Warning("No input files");
+		RTOOLETS_Warning("No input file");
 	}
 	
 	return fResult;
@@ -624,16 +664,17 @@ static void RTOOLETS_CRC_Usage(void)
 	size_t pos;
 	
 	printf("\nOptions:\n\n");
-	printf("  %c<algorithm>     Select built-in CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cCRC <len>       Select custom CRC algorithm of length <len> (dec value)\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cPOLY <value>    Set polynom of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cINIT <value>    Set initial value of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cMASK <value>    Set invert mask of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cREVERSE-INPUT   Reverse input bytes (LSB first) of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cREVERSE-OUTPUT  Reverse CRC output (LSB first) of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cREVERSE         Apply both, %cREVERSE-INPUT and %cREVERSE-OUTPUT\n", RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX);
-	printf("  %cTRBV-64         Additionally output CRC in Retro-Frame TRBV-64 mode\n", RTOOLETS_OPTION_PREFIX);
-	printf("  %cINFO            Output built-in CRC capabilities\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %c<algorithm>   Select built-in CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cALL           Select all built-in CRC algorithms\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cCRC <len>     Select custom CRC algorithm of length <len> (dec value)\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cPOLY <value>  Set polynom of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cINIT <value>  Set initial value of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cMASK <value>  Set invert mask of custom CRC algorithm (hex value)\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cREFIN         Reflect (reverse) input bytes of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cREFOUT        Reflect (reverse) CRC output of custom CRC algorithm\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cREFLECT       Apply both, %cREFIN and %cREFOUT (reflected CRC)\n", RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX, RTOOLETS_OPTION_PREFIX);
+	printf("  %cTRBV-64       Additionally output CRC in Retro-Frame TRBV-64 mode\n", RTOOLETS_OPTION_PREFIX);
+	printf("  %cINFO          Output built-in CRC capabilities\n", RTOOLETS_OPTION_PREFIX);
 	printf("\nArguments:\n\n");
 	printf("  <input-file>   File of which the CRC checksum is to be calculated\n");
 	

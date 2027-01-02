@@ -242,7 +242,7 @@ int main(int argc, char *argv[])
 	
 	exitCode = EXIT_SUCCESS;
 	
-	printf("RTOOLETS - Retro Mini-Tools Collection v%s\n", RTOOLETS_VERSION);
+	fprintf(stderr, "RTOOLETS - Retro Mini-Tools Collection v%s\n", RTOOLETS_VERSION);
 	
 	if (fLicense)
 	{
@@ -266,7 +266,7 @@ int main(int argc, char *argv[])
 	}
 	else
 	{
-		printf("%s\n", RTOOLETS_COPYRIGHT);
+		fprintf(stderr, "%s\n", RTOOLETS_COPYRIGHT);
 		
 		if (pDef == NULL)
 		{

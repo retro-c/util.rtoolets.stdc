@@ -81,7 +81,7 @@ void RTOOLETS_ArgError(const RTOOLETS_DEF *pDef)
 	
 	if ((pDef->sArgs != NULL) || pDef->fOptions)
 	{
-		fprintf(stderr, " to show usage.\n");
+		fprintf(stderr, " to show usage");
 	}
 	
 	fprintf(stderr, ".\n");
@@ -114,7 +114,7 @@ void RTOOLETS_Warning(const char *sMsg, ...)
 	
 	va_start(args, sMsg);
 	
-	fprintf(stderr, "WARNING: ");
+	fprintf(stderr, "\nWARNING: ");
 	
 	vfprintf(stderr, sMsg, args);
 	
